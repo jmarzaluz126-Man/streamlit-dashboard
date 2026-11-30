@@ -27,7 +27,7 @@ COLORES_CU = {
     'Q4': '#ffc107',   # Amarillo
 }
 COLOR_META = '#C8102E'
-META = 8.5  # <--- AQUÍ SE CAMBIÓ LA META A 8.5
+META = 8.5  # <--- META ACTUALIZADA A 8.5
 
 # ============================================================
 # CARGA DE DATOS (DINÁMICA Q1..Q4)
@@ -81,7 +81,6 @@ def _parsear_trimestre(df, cu):
 
 @st.cache_data(show_spinner=False)
 def load_data():
-    # Buscar cualquier archivo que empiece con 'Encuesta concesiones' y termine en '.xlsx'
     archivos = glob.glob("Encuesta concesiones*.xlsx")
     if not archivos:
         st.error("❌ No se encontró ningún archivo de Excel en la carpeta. Asegúrate de haberlo subido a GitHub.")
@@ -135,9 +134,11 @@ def load_data():
 df, preguntas, trimestres_disponibles = load_data()
 
 # ============================================================
-# SIDEBAR
+# SIDEBAR (CON LOGO ACTUALIZADO)
 # ============================================================
-st.sidebar.image("https://www.aleatica.com/wp-content/uploads/2024/01/logo-aleatica.png", width=200)
+# Aquí se carga el logo local de Televía
+st.sidebar.image("logo_televia.png", width=200)
+
 st.sidebar.title("🔍 Filtros")
 
 modo_oscuro = st.sidebar.toggle("🌙 Modo Oscuro", value=False)
