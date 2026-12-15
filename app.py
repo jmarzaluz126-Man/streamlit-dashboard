@@ -114,7 +114,18 @@ def load_data():
     for p in PREGUNTAS_CORTAS:
         df[p] = pd.to_numeric(df[p], errors='coerce')
     df['NPS'] = pd.to_numeric(df['NPS'], errors='coerce')
-    df['Total_Promedio'] = df[PREGUNTAS_CORTAS].mean(axis=1)
+
+    # ========================================================
+    # CORRECCIÓN CLAVE:
+    # - Q1: Total_Promedio = promedio de las 15 preguntas (P1..P15)
+    # - Q2/Q3/Q4: Total_Promedio = promedio de 16 columnas (P1..P15 + NPS)
+    # Igual que el =AVERAGE(...) de Excel
+    # ========================================================
+    df['Total_Promedio'] = np.nan
+    mask_q1 = df['CU'] == 'Q1'
+    df.loc[mask_q1, 'Total_Promedio'] = df.loc[mask_q1, PREGUNTAS_CORTAS].mean(axis=1)
+    mask_resto = ~mask_q1
+    df.loc[mask_resto, 'Total_Promedio'] = df.loc[mask_resto, PREGUNTAS_CORTAS + ['NPS']].mean(axis=1)
 
     df['Nombre'] = df['Nombre'].astype(str).str.strip()
     df['Nombre de la Concesión'] = df['Nombre de la Concesión'].astype(str).str.strip().str.upper()
@@ -136,7 +147,6 @@ df, preguntas, trimestres_disponibles = load_data()
 # ============================================================
 # SIDEBAR (CON LOGO ACTUALIZADO)
 # ============================================================
-# Aquí se carga el logo local de Televía
 st.sidebar.image("logo_televia.png", width=200)
 
 st.sidebar.title("🔍 Filtros")
@@ -161,11 +171,11 @@ else:
 # ============================================================
 # FUNCIONES Y ENCABEZADO
 # ============================================================
-# === NPS ACTUALIZADO: usa Total_Promedio (promedio de todas las preguntas) ===
+# === NPS SOBRE Total_Promedio (sin redondear) ===
 def calc_nps(group):
     if group['Total_Promedio'].count() == 0: return np.nan
     promotores = (group['Total_Promedio'] >= 9).sum()
-    detractores = (group['Total_Promedio'] <= 6).sum()
+    detractores = (group['Total_Promedio'] < 7).sum()
     return round(((promotores - detractores) / group['Total_Promedio'].count()) * 100, 1)
 
 def color_cu(cu): return COLORES_CU.get(cu, '#888888')
@@ -190,7 +200,6 @@ with col1:
         st.metric(f"⭐ Satisfacción Global ({ultimo_cu})", f"{prom_ult:.2f}" if not np.isnan(prom_ult) else "N/A", delta=f"{delta:+.2f}" if delta is not None else None)
 
 with col2:
-    # === NPS ACTUALIZADO: ahora aplica a cualquier trimestre seleccionado ===
     if cu_selected:
         cu_nps = cu_selected[-1]
         nps_val = calc_nps(df_filtrado[df_filtrado['CU'] == cu_nps])
@@ -320,10 +329,10 @@ if len(cu_selected) > 1:
 st.divider()
 
 # ============================================================
-# 6. NPS (ACTUALIZADO CON PROMEDIO DE TODAS LAS PREGUNTAS)
+# 6. NPS (CORREGIDO: sobre Total_Promedio exacto, sin round previo)
 # ============================================================
 if cu_selected:
-    st.header("⭐ NPS (basado en promedio de todas las preguntas)")
+    st.header("⭐ NPS (basado en Total Promedio General, igual que Excel)")
     for cu in cu_selected:
         st.subheader(f"NPS - {cu}")
         df_cu = df_filtrado[df_filtrado['CU'] == cu]
@@ -331,7 +340,7 @@ if cu_selected:
         if total > 0:
             col1, col2 = st.columns(2)
             with col1:
-                # Distribución redondeada del Total_Promedio para graficar
+                # Solo para visualización: histograma en bins enteros, sin alterar clasificación
                 df_nps_dist = df_cu['Total_Promedio'].round().value_counts().reset_index()
                 df_nps_dist.columns = ['Puntuación', 'Conteo']
                 fig_nps = px.bar(df_nps_dist.sort_values('Puntuación'), x='Puntuación', y='Conteo', text_auto=True, template=template, color_discrete_sequence=[color_cu(cu)])
@@ -339,9 +348,12 @@ if cu_selected:
                 st.plotly_chart(fig_nps, use_container_width=True, config=plot_config)
             with col2:
                 st.metric("📊 NPS General", f"{calc_nps(df_cu):.1f}")
-                st.write(f"**Promotores (promedio ≥ 9):** {(df_cu['Total_Promedio'] >= 9).sum()} ({(df_cu['Total_Promedio'] >= 9).sum()/total*100:.1f}%)")
-                st.write(f"**Pasivos (promedio 7-8):** {df_cu['Total_Promedio'].between(7, 8).sum()} ({df_cu['Total_Promedio'].between(7, 8).sum()/total*100:.1f}%)")
-                st.write(f"**Detractores (promedio ≤ 6):** {(df_cu['Total_Promedio'] <= 6).sum()} ({(df_cu['Total_Promedio'] <= 6).sum()/total*100:.1f}%)")
+                prom = (df_cu['Total_Promedio'] >= 9).sum()
+                pas = ((df_cu['Total_Promedio'] >= 7) & (df_cu['Total_Promedio'] < 9)).sum()
+                det = (df_cu['Total_Promedio'] < 7).sum()
+                st.write(f"**Promotores (promedio ≥ 9):** {prom} ({prom/total*100:.1f}%)")
+                st.write(f"**Pasivos (promedio 7–8.99):** {pas} ({pas/total*100:.1f}%)")
+                st.write(f"**Detractores (promedio < 7):** {det} ({det/total*100:.1f}%)")
 st.divider()
 
 # ============================================================
