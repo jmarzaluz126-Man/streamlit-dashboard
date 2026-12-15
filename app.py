@@ -222,25 +222,13 @@ else:
 # ============================================================
 # FUNCIONES Y ENCABEZADO
 # ============================================================
-def _clasificar_nps(valor):
-    """Clasifica el promedio redondeado igual que en Excel."""
-    if pd.isna(valor):
-        return np.nan
-    r = round(valor)
-    if r >= 9:
-        return 'Promotor'
-    elif r >= 7:
-        return 'Pasivo'
-    else:
-        return 'Detractor'
-
 def calc_nps(group):
+    """Devuelve el % de Promotores (promedio redondeado >= 9), igual que el 40% de Excel."""
     if group['Total_Promedio'].count() == 0:
         return np.nan
     prom = group['Total_Promedio'].apply(lambda x: round(x) >= 9).sum()
-    det = group['Total_Promedio'].apply(lambda x: round(x) <= 6).sum()
     total = group['Total_Promedio'].count()
-    return round(((prom - det) / total) * 100, 1)
+    return round((prom / total) * 100, 1)
 
 def color_cu(cu): return COLORES_CU.get(cu, '#888888')
 
@@ -393,10 +381,10 @@ if len(cu_selected) > 1:
 st.divider()
 
 # ============================================================
-# 6. NPS (CORREGIDO CON REDONDEO IGUAL A EXCEL)
+# 6. NPS (MOSTRANDO % PROMOTORES COMO INDICADOR PRINCIPAL)
 # ============================================================
 if cu_selected:
-    st.header("⭐ NPS (basado en Total Promedio General, igual que Excel)")
+    st.header("⭐ NPS (basado en Total Promedio General)")
     for cu in cu_selected:
         st.subheader(f"NPS - {cu}")
         df_cu = df_filtrado[df_filtrado['CU'] == cu]
@@ -410,7 +398,8 @@ if cu_selected:
                 fig_nps.update_layout(xaxis=dict(tickmode='linear', dtick=1), height=400)
                 st.plotly_chart(fig_nps, use_container_width=True, config=plot_config)
             with col2:
-                st.metric("📊 NPS General", f"{calc_nps(df_cu):.1f}")
+                # Ahora el indicador principal es el % de Promotores
+                st.metric("📊 NPS (% Promotores)", f"{calc_nps(df_cu):.1f}%")
                 prom = (df_cu['Total_Promedio'].round() >= 9).sum()
                 pas = ((df_cu['Total_Promedio'].round() >= 7) & (df_cu['Total_Promedio'].round() <= 8)).sum()
                 det = (df_cu['Total_Promedio'].round() <= 6).sum()
