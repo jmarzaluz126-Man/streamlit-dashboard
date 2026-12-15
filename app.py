@@ -21,13 +21,13 @@ st.set_page_config(
 # COLORES CORPORATIVOS Y META
 # ============================================================
 COLORES_CU = {
-    'Q1': '#E31B23',   # Rojo Aleática
-    'Q2': '#1a2a6c',   # Azul profundo
-    'Q3': '#28a745',   # Verde
-    'Q4': '#ffc107',   # Amarillo
+    'Q1': '#E31B23',
+    'Q2': '#1a2a6c',
+    'Q3': '#28a745',
+    'Q4': '#ffc107',
 }
 COLOR_META = '#C8102E'
-META = 8.5  # <--- META ACTUALIZADA A 8.5
+META = 8.5
 
 # ============================================================
 # CARGA DE DATOS (DINÁMICA Q1..Q4)
@@ -50,29 +50,92 @@ def _limpiar_df(df):
     df = df[~mask]
     return df.reset_index(drop=True)
 
-def _parsear_trimestre(df, cu):
-    df = _limpiar_df(df)
-    
-    if cu == 'Q1':
-        df_fijas = df.iloc[:, 0:7].copy()
-        df_fijas.columns = ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico', 'Nombre', 'Nombre de la Concesión', 'Área / Cargo']
-        df_preg = df.iloc[:, 7:22].copy()
-        df_preg.columns = PREGUNTAS_CORTAS
-        df_text = df.iloc[:, 23:26].copy()
-        df_text.columns = TEXT_COLS
-        df_full = pd.concat([df_fijas.reset_index(drop=True), df_preg.reset_index(drop=True), df_text.reset_index(drop=True)], axis=1)
-        df_full['NPS'] = np.nan
+def _detectar_columnas(df_raw, cu):
+    """
+    Detecta por nombre las columnas de preguntas, NPS y texto.
+    df_raw: DataFrame leído con header=None y skiprows inicial.
+    """
+    # Buscar la fila de encabezado (la que contiene 'Nombre' o '¿Cómo')
+    header_row = None
+    for i in range(min(5, len(df_raw))):
+        row_str = df_raw.iloc[i].astype(str).str.cat(sep=' ').lower()
+        if ('nombre' in row_str) and ('concesi' in row_str):
+            header_row = i
+            break
+    if header_row is None:
+        header_row = 0
 
-    elif cu in ('Q2', 'Q3', 'Q4'):
-        df_fijas = df.iloc[:, 0:3].copy()
-        df_fijas.columns = ['Nombre', 'Nombre de la Concesión', 'Área / Cargo']
-        df_preg = df.iloc[:, 3:18].copy()
-        df_preg.columns = PREGUNTAS_CORTAS
-        nps = pd.to_numeric(df.iloc[:, 18], errors='coerce').rename('NPS')
-        df_text = df.iloc[:, 20:23].copy()
+    headers = df_raw.iloc[header_row].astype(str).str.strip().tolist()
+
+    col_preguntas = []
+    col_nps = None
+    col_texto = []
+
+    for idx, h in enumerate(headers):
+        hl = h.lower()
+        if 'recomiende' in hl or 'probabilidad' in hl:
+            col_nps = idx
+        elif hl.startswith('¿') or ('cómo' in hl and 'evalúa' in hl) or ('qué tan' in hl):
+            col_preguntas.append(idx)
+        elif any(k in hl for k in ['aspectos', 'comentarios', 'aciertos', 'mejora', 'contacto']):
+            col_texto.append(idx)
+
+    # Si no se detectaron preguntas por '¿', usar las que estén entre fijas y NPS
+    if not col_preguntas:
+        # fallback: posiciones conocidas
+        if cu == 'Q1':
+            col_preguntas = list(range(7, 22))
+        else:
+            col_preguntas = list(range(3, 18))
+
+    return header_row, col_preguntas, col_nps, col_texto
+
+def _parsear_trimestre(df_raw, cu):
+    df_raw = _limpiar_df(df_raw)
+    header_row, col_preguntas, col_nps, col_texto = _detectar_columnas(df_raw, cu)
+
+    # Quitar fila de encabezado y filas vacías
+    df = df_raw.iloc[header_row + 1:].reset_index(drop=True)
+    df = _limpiar_df(df)
+
+    # Columnas fijas
+    if cu == 'Q1':
+        fijas_idx = list(range(0, 7))
+        fijas_names = ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico', 'Nombre', 'Nombre de la Concesión', 'Área / Cargo']
+    else:
+        fijas_idx = list(range(0, 3))
+        fijas_names = ['Nombre', 'Nombre de la Concesión', 'Área / Cargo']
+
+    df_fijas = df.iloc[:, fijas_idx].copy()
+    df_fijas.columns = fijas_names
+
+    df_preg = df.iloc[:, col_preguntas].copy()
+    df_preg.columns = PREGUNTAS_CORTAS[:len(col_preguntas)]
+
+    if col_nps is not None:
+        nps = pd.to_numeric(df.iloc[:, col_nps], errors='coerce').rename('NPS')
+    else:
+        nps = pd.Series(np.nan, index=df.index, name='NPS')
+
+    if col_texto:
+        df_text = df.iloc[:, col_texto].copy()
+        # Asegurar 3 columnas de texto
+        while df_text.shape[1] < 3:
+            df_text[df_text.shape[1]] = np.nan
+        df_text = df_text.iloc[:, :3]
         df_text.columns = TEXT_COLS
-        df_full = pd.concat([df_fijas.reset_index(drop=True), df_preg.reset_index(drop=True), nps.reset_index(drop=True), df_text.reset_index(drop=True)], axis=1)
-        for col in ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico']:
+    else:
+        df_text = pd.DataFrame(np.nan, index=df.index, columns=TEXT_COLS)
+
+    df_full = pd.concat([
+        df_fijas.reset_index(drop=True),
+        df_preg.reset_index(drop=True),
+        nps.reset_index(drop=True),
+        df_text.reset_index(drop=True)
+    ], axis=1)
+
+    for col in ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico']:
+        if col not in df_full.columns:
             df_full[col] = np.nan
 
     df_full['CU'] = cu
@@ -104,8 +167,7 @@ def load_data():
     frames = []
     for cu in trimestres_disponibles:
         sheet = f'Calificaciones {cu}'
-        skip = 2 if cu == 'Q1' else 1
-        df_raw = pd.read_excel(archivo_real, sheet_name=sheet, header=None, skiprows=skip)
+        df_raw = pd.read_excel(archivo_real, sheet_name=sheet, header=None)
         df_norm = _parsear_trimestre(df_raw, cu)
         frames.append(df_norm)
 
@@ -116,10 +178,9 @@ def load_data():
     df['NPS'] = pd.to_numeric(df['NPS'], errors='coerce')
 
     # ========================================================
-    # CORRECCIÓN CLAVE:
-    # - Q1: Total_Promedio = promedio de las 15 preguntas (P1..P15)
-    # - Q2/Q3/Q4: Total_Promedio = promedio de 16 columnas (P1..P15 + NPS)
-    # Igual que el =AVERAGE(...) de Excel
+    # Total_Promedio igual que Excel:
+    # - Q1: 15 preguntas
+    # - Q2/Q3/Q4: 15 preguntas + NPS (16 columnas)
     # ========================================================
     df['Total_Promedio'] = np.nan
     mask_q1 = df['CU'] == 'Q1'
@@ -145,12 +206,10 @@ def load_data():
 df, preguntas, trimestres_disponibles = load_data()
 
 # ============================================================
-# SIDEBAR (CON LOGO ACTUALIZADO)
+# SIDEBAR
 # ============================================================
 st.sidebar.image("logo_televia.png", width=200)
-
 st.sidebar.title("🔍 Filtros")
-
 modo_oscuro = st.sidebar.toggle("🌙 Modo Oscuro", value=False)
 template = 'plotly_dark' if modo_oscuro else 'plotly_white'
 
@@ -169,9 +228,8 @@ else:
     st.markdown("""<style>.stMetric { background-color: #f0f2f6; padding: 10px; border-radius: 10px; }</style>""", unsafe_allow_html=True)
 
 # ============================================================
-# FUNCIONES Y ENCABEZADO
+# FUNCIONES
 # ============================================================
-# === NPS SOBRE Total_Promedio (sin redondear) ===
 def calc_nps(group):
     if group['Total_Promedio'].count() == 0: return np.nan
     promotores = (group['Total_Promedio'] >= 9).sum()
@@ -217,7 +275,7 @@ with col4:
 st.divider()
 
 # ============================================================
-# 2. TABLA DE RESULTADOS GENERALES (CON META 8.5)
+# 2. TABLA DE RESULTADOS GENERALES
 # ============================================================
 st.header(f"📊 Resultados Generales vs Meta (mínimo {META:.1f})")
 
@@ -329,7 +387,7 @@ if len(cu_selected) > 1:
 st.divider()
 
 # ============================================================
-# 6. NPS (CORREGIDO: sobre Total_Promedio exacto, sin round previo)
+# 6. NPS (CORREGIDO)
 # ============================================================
 if cu_selected:
     st.header("⭐ NPS (basado en Total Promedio General, igual que Excel)")
@@ -340,7 +398,6 @@ if cu_selected:
         if total > 0:
             col1, col2 = st.columns(2)
             with col1:
-                # Solo para visualización: histograma en bins enteros, sin alterar clasificación
                 df_nps_dist = df_cu['Total_Promedio'].round().value_counts().reset_index()
                 df_nps_dist.columns = ['Puntuación', 'Conteo']
                 fig_nps = px.bar(df_nps_dist.sort_values('Puntuación'), x='Puntuación', y='Conteo', text_auto=True, template=template, color_discrete_sequence=[color_cu(cu)])
@@ -419,19 +476,4 @@ if text_cols_existentes:
             words = [w for w in all_words.split() if len(w) > 2 and w not in stopwords]
             if words:
                 df_words = pd.DataFrame(Counter(words).most_common(20), columns=['Palabra', 'Frecuencia'])
-                fig_words = px.bar(df_words, x='Frecuencia', y='Palabra', orientation='h', template=template, color='Frecuencia', color_continuous_scale='Reds')
-                fig_words.update_layout(height=500, yaxis=dict(autorange="reversed"))
-                st.plotly_chart(fig_words, use_container_width=True, config=plot_config)
-    else:
-        st.info("No hay comentarios válidos.")
-
-st.divider()
-
-# ============================================================
-# 9. DATOS CRUDOS
-# ============================================================
-st.header("📋 Datos crudos")
-st.dataframe(df_filtrado, use_container_width=True)
-csv = df_filtrado.to_csv(index=False).encode('utf-8')
-st.download_button(label="📥 Descargar datos filtrados (CSV)", data=csv, file_name='datos_filtrados.csv', mime='text/csv')
-st.caption("Dashboard desarrollado con Streamlit | Datos de encuesta de satisfacción - Telepeaje")
+                fig_words = px.bar(df_words, x='Frecuencia', y='Palabra', orientation='h', template=template, color='Frecuencia', color_continuous_scale
