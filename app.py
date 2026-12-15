@@ -161,11 +161,12 @@ else:
 # ============================================================
 # FUNCIONES Y ENCABEZADO
 # ============================================================
+# === NPS ACTUALIZADO: usa Total_Promedio (promedio de todas las preguntas) ===
 def calc_nps(group):
-    if group['NPS'].count() == 0: return np.nan
-    promotores = (group['NPS'] >= 9).sum()
-    detractores = (group['NPS'] <= 6).sum()
-    return round(((promotores - detractores) / group['NPS'].count()) * 100, 1)
+    if group['Total_Promedio'].count() == 0: return np.nan
+    promotores = (group['Total_Promedio'] >= 9).sum()
+    detractores = (group['Total_Promedio'] <= 6).sum()
+    return round(((promotores - detractores) / group['Total_Promedio'].count()) * 100, 1)
 
 def color_cu(cu): return COLORES_CU.get(cu, '#888888')
 
@@ -189,9 +190,9 @@ with col1:
         st.metric(f"⭐ Satisfacción Global ({ultimo_cu})", f"{prom_ult:.2f}" if not np.isnan(prom_ult) else "N/A", delta=f"{delta:+.2f}" if delta is not None else None)
 
 with col2:
-    nps_candidates = [cu for cu in cu_selected if cu in ('Q2', 'Q3', 'Q4')]
-    if nps_candidates:
-        cu_nps = nps_candidates[-1]
+    # === NPS ACTUALIZADO: ahora aplica a cualquier trimestre seleccionado ===
+    if cu_selected:
+        cu_nps = cu_selected[-1]
         nps_val = calc_nps(df_filtrado[df_filtrado['CU'] == cu_nps])
         st.metric(f"📊 NPS ({cu_nps})", f"{nps_val:.1f}" if not np.isnan(nps_val) else "N/A")
     else:
@@ -319,28 +320,28 @@ if len(cu_selected) > 1:
 st.divider()
 
 # ============================================================
-# 6. NPS
+# 6. NPS (ACTUALIZADO CON PROMEDIO DE TODAS LAS PREGUNTAS)
 # ============================================================
-cu_con_nps = [cu for cu in cu_selected if cu in ('Q2', 'Q3', 'Q4')]
-if cu_con_nps:
-    st.header("⭐ NPS")
-    for cu in cu_con_nps:
+if cu_selected:
+    st.header("⭐ NPS (basado en promedio de todas las preguntas)")
+    for cu in cu_selected:
         st.subheader(f"NPS - {cu}")
         df_cu = df_filtrado[df_filtrado['CU'] == cu]
-        total = df_cu['NPS'].count()
+        total = df_cu['Total_Promedio'].count()
         if total > 0:
             col1, col2 = st.columns(2)
             with col1:
-                df_nps_dist = df_cu['NPS'].value_counts().reset_index()
+                # Distribución redondeada del Total_Promedio para graficar
+                df_nps_dist = df_cu['Total_Promedio'].round().value_counts().reset_index()
                 df_nps_dist.columns = ['Puntuación', 'Conteo']
                 fig_nps = px.bar(df_nps_dist.sort_values('Puntuación'), x='Puntuación', y='Conteo', text_auto=True, template=template, color_discrete_sequence=[color_cu(cu)])
                 fig_nps.update_layout(xaxis=dict(tickmode='linear', dtick=1), height=400)
                 st.plotly_chart(fig_nps, use_container_width=True, config=plot_config)
             with col2:
                 st.metric("📊 NPS General", f"{calc_nps(df_cu):.1f}")
-                st.write(f"**Promotores (9-10):** {(df_cu['NPS'] >= 9).sum()} ({(df_cu['NPS'] >= 9).sum()/total*100:.1f}%)")
-                st.write(f"**Pasivos (7-8):** {df_cu['NPS'].between(7, 8).sum()} ({df_cu['NPS'].between(7, 8).sum()/total*100:.1f}%)")
-                st.write(f"**Detractores (0-6):** {(df_cu['NPS'] <= 6).sum()} ({(df_cu['NPS'] <= 6).sum()/total*100:.1f}%)")
+                st.write(f"**Promotores (promedio ≥ 9):** {(df_cu['Total_Promedio'] >= 9).sum()} ({(df_cu['Total_Promedio'] >= 9).sum()/total*100:.1f}%)")
+                st.write(f"**Pasivos (promedio 7-8):** {df_cu['Total_Promedio'].between(7, 8).sum()} ({df_cu['Total_Promedio'].between(7, 8).sum()/total*100:.1f}%)")
+                st.write(f"**Detractores (promedio ≤ 6):** {(df_cu['Total_Promedio'] <= 6).sum()} ({(df_cu['Total_Promedio'] <= 6).sum()/total*100:.1f}%)")
 st.divider()
 
 # ============================================================
