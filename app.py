@@ -53,80 +53,40 @@ def _limpiar_df(df):
 def _parsear_trimestre(df, cu):
     df = _limpiar_df(df)
 
-    # Detectar fila de encabezado real
-    header_idx = None
-    for i in range(min(4, len(df))):
-        row_txt = ' '.join(df.iloc[i].astype(str).tolist()).lower()
-        if 'nombre' in row_txt and 'concesi' in row_txt:
-            header_idx = i
-            break
-    if header_idx is None:
-        header_idx = 0
-
-    headers = df.iloc[header_idx].astype(str).str.strip().tolist()
-    data = df.iloc[header_idx + 1:].reset_index(drop=True)
-    data = _limpiar_df(data)
-
-    # Detectar índices por nombre de columna
-    idx_nps = None
-    idx_total = None
-    idx_preguntas = []
-    idx_texto = []
-
-    for i, h in enumerate(headers):
-        hl = h.lower()
-        if 'recomiende' in hl or 'probabilidad' in hl:
-            idx_nps = i
-        elif 'total promedio' in hl:
-            idx_total = i
-        elif hl.startswith('¿'):
-            idx_preguntas.append(i)
-        elif any(k in hl for k in ['aspectos', 'comentarios', 'aciertos', 'mejora', 'contacto']):
-            idx_texto.append(i)
-
-    # Columnas fijas
     if cu == 'Q1':
-        fijas_idx = list(range(0, 7))
-        fijas_names = ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico', 'Nombre', 'Nombre de la Concesión', 'Área / Cargo']
-    else:
-        fijas_idx = list(range(0, 3))
-        fijas_names = ['Nombre', 'Nombre de la Concesión', 'Área / Cargo']
-
-    df_fijas = data.iloc[:, fijas_idx].copy()
-    df_fijas.columns = fijas_names
-
-    # Si no detectó preguntas por '¿', usar fallback posicional
-    if len(idx_preguntas) < 15:
-        if cu == 'Q1':
-            idx_preguntas = list(range(7, 22))
-        else:
-            idx_preguntas = list(range(3, 18))
-
-    df_preg = data.iloc[:, idx_preguntas[:15]].copy()
-    df_preg.columns = PREGUNTAS_CORTAS[:df_preg.shape[1]]
-
-    nps = pd.to_numeric(data.iloc[:, idx_nps], errors='coerce').rename('NPS') if idx_nps is not None else pd.Series(np.nan, index=data.index, name='NPS')
-    total_excel = pd.to_numeric(data.iloc[:, idx_total], errors='coerce').rename('Total_Excel') if idx_total is not None else pd.Series(np.nan, index=data.index, name='Total_Excel')
-
-    if idx_texto:
-        df_text = data.iloc[:, idx_texto].copy()
-        while df_text.shape[1] < 3:
-            df_text[df_text.shape[1]] = np.nan
-        df_text = df_text.iloc[:, :3]
+        df_fijas = df.iloc[:, 0:7].copy()
+        df_fijas.columns = ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico', 'Nombre', 'Nombre de la Concesión', 'Área / Cargo']
+        df_preg = df.iloc[:, 7:22].copy()
+        df_preg.columns = PREGUNTAS_CORTAS
+        total_excel = pd.to_numeric(df.iloc[:, 22], errors='coerce').rename('Total_Excel')
+        df_text = df.iloc[:, 23:26].copy()
         df_text.columns = TEXT_COLS
-    else:
-        df_text = pd.DataFrame(np.nan, index=data.index, columns=TEXT_COLS)
+        df_full = pd.concat([
+            df_fijas.reset_index(drop=True),
+            df_preg.reset_index(drop=True),
+            total_excel.reset_index(drop=True),
+            df_text.reset_index(drop=True)
+        ], axis=1)
+        df_full['NPS'] = np.nan
 
-    df_full = pd.concat([
-        df_fijas.reset_index(drop=True),
-        df_preg.reset_index(drop=True),
-        nps.reset_index(drop=True),
-        total_excel.reset_index(drop=True),
-        df_text.reset_index(drop=True)
-    ], axis=1)
-
-    for col in ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico']:
-        if col not in df_full.columns:
+    elif cu in ('Q2', 'Q3', 'Q4'):
+        df_fijas = df.iloc[:, 0:3].copy()
+        df_fijas.columns = ['Nombre', 'Nombre de la Concesión', 'Área / Cargo']
+        df_preg = df.iloc[:, 3:18].copy()
+        df_preg.columns = PREGUNTAS_CORTAS
+        nps = pd.to_numeric(df.iloc[:, 18], errors='coerce').rename('NPS')
+        # Columna T (índice 19) = Total Promedio General
+        total_excel = pd.to_numeric(df.iloc[:, 19], errors='coerce').rename('Total_Excel')
+        df_text = df.iloc[:, 20:23].copy()
+        df_text.columns = TEXT_COLS
+        df_full = pd.concat([
+            df_fijas.reset_index(drop=True),
+            df_preg.reset_index(drop=True),
+            nps.reset_index(drop=True),
+            total_excel.reset_index(drop=True),
+            df_text.reset_index(drop=True)
+        ], axis=1)
+        for col in ['ID', 'Hora de inicio', 'Hora de finalización', 'Correo electrónico']:
             df_full[col] = np.nan
 
     df_full['CU'] = cu
@@ -158,7 +118,8 @@ def load_data():
     frames = []
     for cu in trimestres_disponibles:
         sheet = f'Calificaciones {cu}'
-        df_raw = pd.read_excel(archivo_real, sheet_name=sheet, header=None)
+        skip = 2 if cu == 'Q1' else 1
+        df_raw = pd.read_excel(archivo_real, sheet_name=sheet, header=None, skiprows=skip)
         df_norm = _parsear_trimestre(df_raw, cu)
         frames.append(df_norm)
 
@@ -169,13 +130,12 @@ def load_data():
     df['NPS'] = pd.to_numeric(df['NPS'], errors='coerce')
     df['Total_Excel'] = pd.to_numeric(df['Total_Excel'], errors='coerce')
 
-    # Total_Promedio: usar Total_Excel del archivo; si falta, calcular
+    # Usar directamente la columna T (Total_Excel).
+    # Si alguna celda viene vacía, calcular el promedio como respaldo.
     df['Total_Promedio'] = df['Total_Excel']
     falta = df['Total_Promedio'].isna()
-
     mask_q1 = (df['CU'] == 'Q1') & falta
     df.loc[mask_q1, 'Total_Promedio'] = df.loc[mask_q1, PREGUNTAS_CORTAS].mean(axis=1)
-
     mask_resto = (df['CU'] != 'Q1') & falta
     df.loc[mask_resto, 'Total_Promedio'] = df.loc[mask_resto, PREGUNTAS_CORTAS + ['NPS']].mean(axis=1)
 
@@ -222,13 +182,24 @@ else:
 # ============================================================
 # FUNCIONES Y ENCABEZADO
 # ============================================================
+def redondear_excel(x):
+    """Redondeo half-up como Excel (+1e-9 evita errores de punto flotante)."""
+    if pd.isna(x): return np.nan
+    return int(np.floor(x + 0.5 + 1e-9))
+
+def clasificar_nps_df(serie):
+    """Devuelve serie con 'Promotor', 'Pasivo', 'Detractor' según columna T redondeada."""
+    r = serie.apply(redondear_excel)
+    return np.where(r >= 9, 'Promotor', np.where(r >= 7, 'Pasivo', 'Detractor'))
+
 def calc_nps(group):
-    """Devuelve el % de Promotores (promedio redondeado >= 9), igual que el 40% de Excel."""
     if group['Total_Promedio'].count() == 0:
         return np.nan
-    prom = group['Total_Promedio'].apply(lambda x: round(x) >= 9).sum()
-    total = group['Total_Promedio'].count()
-    return round((prom / total) * 100, 1)
+    cats = clasificar_nps_df(group['Total_Promedio'])
+    prom = (cats == 'Promotor').sum()
+    det = (cats == 'Detractor').sum()
+    total = len(cats)
+    return round(((prom - det) / total) * 100, 1)
 
 def color_cu(cu): return COLORES_CU.get(cu, '#888888')
 
@@ -381,31 +352,37 @@ if len(cu_selected) > 1:
 st.divider()
 
 # ============================================================
-# 6. NPS (MOSTRANDO % PROMOTORES COMO INDICADOR PRINCIPAL)
+# 6. NPS (COLUMNA T, REDONDEO EXCEL HALF-UP)
 # ============================================================
 if cu_selected:
-    st.header("⭐ NPS (basado en Total Promedio General)")
+    st.header("⭐ NPS (basado en columna T / Total Promedio General)")
     for cu in cu_selected:
         st.subheader(f"NPS - {cu}")
         df_cu = df_filtrado[df_filtrado['CU'] == cu]
         total = df_cu['Total_Promedio'].count()
         if total > 0:
+            cats = clasificar_nps_df(df_cu['Total_Promedio'])
+            prom = (cats == 'Promotor').sum()
+            pas = (cats == 'Pasivo').sum()
+            det = (cats == 'Detractor').sum()
+
             col1, col2 = st.columns(2)
             with col1:
-                df_nps_dist = df_cu['Total_Promedio'].round().value_counts().reset_index()
-                df_nps_dist.columns = ['Puntuación', 'Conteo']
-                fig_nps = px.bar(df_nps_dist.sort_values('Puntuación'), x='Puntuación', y='Conteo', text_auto=True, template=template, color_discrete_sequence=[color_cu(cu)])
-                fig_nps.update_layout(xaxis=dict(tickmode='linear', dtick=1), height=400)
+                df_nps_dist = pd.Series(cats).value_counts().reindex(['Promotor', 'Pasivo', 'Detractor']).fillna(0).reset_index()
+                df_nps_dist.columns = ['Clasificación', 'Clientes']
+                df_nps_dist['Porcentaje'] = (df_nps_dist['Clientes'] / total * 100).round(2)
+                fig_nps = px.bar(df_nps_dist, x='Clasificación', y='Clientes', text='Porcentaje',
+                                 template=template,
+                                 color='Clasificación',
+                                 color_discrete_map={'Promotor': '#28a745', 'Pasivo': '#ffc107', 'Detractor': '#E31B23'})
+                fig_nps.update_layout(height=400, showlegend=False)
                 st.plotly_chart(fig_nps, use_container_width=True, config=plot_config)
             with col2:
-                # Ahora el indicador principal es el % de Promotores
-                st.metric("📊 NPS (% Promotores)", f"{calc_nps(df_cu):.1f}%")
-                prom = (df_cu['Total_Promedio'].round() >= 9).sum()
-                pas = ((df_cu['Total_Promedio'].round() >= 7) & (df_cu['Total_Promedio'].round() <= 8)).sum()
-                det = (df_cu['Total_Promedio'].round() <= 6).sum()
-                st.write(f"**Promotores (promedio ≥ 9):** {prom} ({prom/total*100:.1f}%)")
-                st.write(f"**Pasivos (promedio 7–8):** {pas} ({pas/total*100:.1f}%)")
-                st.write(f"**Detractores (promedio ≤ 6):** {det} ({det/total*100:.1f}%)")
+                st.metric("📊 NPS General", f"{calc_nps(df_cu):.1f}")
+                st.write(f"**Promotores (9-10):** {prom} ({prom/total*100:.2f}%)")
+                st.write(f"**Pasivos (7-8):** {pas} ({pas/total*100:.2f}%)")
+                st.write(f"**Detractores (0-6):** {det} ({det/total*100:.2f}%)")
+                st.markdown(f"**NPS = {prom/total*100:.2f}% − {det/total*100:.2f}% = {calc_nps(df_cu):.1f}**")
 st.divider()
 
 # ============================================================
